@@ -215,7 +215,23 @@ async def _process_raw_events(
             continue
 
         text = "".join(part.text for part in parts if part.HasField("text"))
-        if text:
+        # google-adk's LiteLlm streaming path (confirmed in
+        # lite_llm.py's generate_content_async) always emits one final
+        # non-partial event carrying the *entire* aggregated answer
+        # again, right after the incremental partial chunks that summed
+        # to it -- needed for ADK's own session history, but
+        # `convert_event_to_a2a_events` forwards it with no distinguishing
+        # flag (no `partial` field reaches the A2A wire), so it arrives
+        # here as an ordinary status_update indistinguishable in shape
+        # from a real delta. Issue #121: without this guard the full
+        # answer text was appended twice. A genuine delta can never
+        # equal everything accumulated so far (that would mean a single
+        # chunk doubled the answer's length), so content equality safely
+        # identifies only this duplicate.
+        # ponytail: content-equality heuristic, not a protocol-level
+        # partial/final flag -- switch to that if a future a2a-sdk/
+        # google-adk release exposes one on the wire.
+        if text and text != visible_text:
             visible_text += text
             yield TutorAnswerDelta(text=text)
 

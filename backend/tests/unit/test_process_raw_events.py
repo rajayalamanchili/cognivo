@@ -82,6 +82,37 @@ async def test_multiple_text_parts_across_separate_chunks_yield_in_order():
     assert result.grounded_passage_ids == []
 
 
+async def test_adk_aggregated_final_text_event_does_not_duplicate_the_answer():
+    """Issue #121: google-adk's LiteLlm streaming path always emits one
+    final non-partial event repeating the complete aggregated answer
+    after the incremental partial chunks that summed to it, and
+    `convert_event_to_a2a_events` forwards it as an ordinary
+    status_update with no distinguishing flag -- confirmed directly
+    against lite_llm.py's generate_content_async. Without the
+    content-equality guard, the learner saw the full answer twice."""
+    events = await _collect(
+        _events(
+            _status_update(state=TaskState.TASK_STATE_WORKING, parts=[new_text_part("Light ")]),
+            _status_update(
+                state=TaskState.TASK_STATE_WORKING, parts=[new_text_part("provides energy.")]
+            ),
+            # The duplicate aggregated event: same shape as a real delta,
+            # but its text is everything accumulated so far.
+            _status_update(
+                state=TaskState.TASK_STATE_WORKING,
+                parts=[new_text_part("Light provides energy.")],
+            ),
+            _status_update(state=TaskState.TASK_STATE_COMPLETED, parts=[]),
+        ),
+        offered_passage_ids=set(),
+    )
+    deltas = [e for e in events if isinstance(e, TutorAnswerDelta)]
+    result = events[-1]
+    assert [d.text for d in deltas] == ["Light ", "provides energy."]
+    assert isinstance(result, TutorAnswerResult)
+    assert result.answer_text == "Light provides energy."
+
+
 async def test_text_and_citation_in_the_same_message():
     passage_id = uuid.uuid4()
     events = await _collect(

@@ -161,6 +161,10 @@ export default function PracticeFlow() {
     setResult(null);
     setFlagged(false);
     setReadAloudUsed(false);
+    // Issue #120: the inline tutor panel must only reopen after an
+    // explicit "Ask the AI Tutor" click (FR-012), never carry over
+    // already-open from the previous question.
+    setTutorPanelOpen(false);
     getNextQuestion(currentLearnerId, subjectId)
       .then((nextQuestion) => {
         setQuestion(nextQuestion);
@@ -210,6 +214,8 @@ export default function PracticeFlow() {
       setResult(null);
       setFlagged(false);
       setReadAloudUsed(false);
+      // Issue #120: same reset as loadUntimedQuestion above.
+      setTutorPanelOpen(false);
       try {
         const next = await getPracticeNextQuestion(practiceSessionId);
         setExpiresAt(next.expires_at ?? null);
@@ -307,9 +313,11 @@ export default function PracticeFlow() {
   }
 
   // spec 044 FR-015/FR-017: re-derived from the current question on every
-  // render -- advancing to a new question while the panel stays open
-  // naturally produces a new value, which TutorChat's `initialMessage`
-  // effect sends as a fresh hint into the same session.
+  // render. The panel itself is reset closed on every new question
+  // (issue #120, loadUntimedQuestion/advanceToNextQuestion above), so
+  // this only ever fires from an explicit "Ask the AI Tutor" click;
+  // `tutorSessionId` surviving that reset is what lets FR-017's existing
+  // session get reused rather than a new one being opened.
   const tutorHintMessage =
     tutorPanelOpen && question
       ? `I'm stuck on this question about ${formatTopicId(question.topic_id)}: "${question.stem}". Can you give me a hint, not the answer?`
