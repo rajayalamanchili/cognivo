@@ -37,6 +37,17 @@ import { formatTopicId } from "@/lib/format-topic-id";
 type Phase =
   "loading" | "start" | "starting" | "answering" | "submitting" | "result" | "ended" | "error";
 
+// Issue #107: the demo learner's placement-first gate (FR-016) surfaces
+// as an ApiError 404 with this backend message -- rather than dead-end
+// on the generic error phase, send the learner to complete placement.
+function isPlacementMissingError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    error.message.includes("has no placement data")
+  );
+}
+
 export default function PracticeFlow() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -106,10 +117,15 @@ export default function PracticeFlow() {
         setQuestionNumber((n) => n + 1);
         setPhase("answering");
       } catch (error) {
+        if (isPlacementMissingError(error)) {
+          router.push(`/placement?subject=${subjectId}`);
+          return;
+        }
         setErrorMessage(error instanceof Error ? error.message : String(error));
         setPhase("error");
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -172,9 +188,14 @@ export default function PracticeFlow() {
         setPhase("answering");
       })
       .catch((error: unknown) => {
+        if (isPlacementMissingError(error)) {
+          router.push(`/placement?subject=${subjectId}`);
+          return;
+        }
         setErrorMessage(error instanceof Error ? error.message : String(error));
         setPhase("error");
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleStart() {
@@ -650,7 +671,18 @@ export default function PracticeFlow() {
     );
   }
 
-  // phase === "start"
+  if (phase !== "start") {
+    // Defensive: every other phase is handled by an explicit branch
+    // above. Falling through here used to silently render the full
+    // subject/timer picker for any phase this component doesn't
+    // recognize -- e.g. "result" with `result` not (yet) set -- which
+    // read as "the practice landing page randomly reappears mid-session"
+    // (issue #122). A loading indicator is a safe, self-resolving
+    // placeholder instead of dumping the learner back to reconfigure
+    // their session.
+    return <LoadingIndicator message="Finding your next question…" />;
+  }
+
   return (
     <div
       className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-8"

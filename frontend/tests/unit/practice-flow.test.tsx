@@ -114,6 +114,38 @@ describe("PracticeFlow start screen", () => {
     expect(screen.queryByTestId("session-countdown")).not.toBeInTheDocument();
   });
 
+  it("issue #107: redirects to Placement instead of a dead-end error when the demo learner has no placement data yet", async () => {
+    push.mockClear();
+    vi.mocked(api.getNextQuestion).mockRejectedValue(
+      new ApiError(404, "learner learner-1 has no placement data for subject 'algebra-1' yet -- complete placement first"),
+    );
+    render(<PracticeFlow />);
+
+    await screen.findByTestId("practice-start-form");
+    await userEvent.click(screen.getByRole("button", { name: /start practicing/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/placement?subject=algebra-1"));
+    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();
+  });
+
+  it("issue #122: falls back to a loading indicator, not the subject/timer picker, if phase ever reaches \"result\" without a result", async () => {
+    vi.mocked(api.getNextQuestion).mockResolvedValue(question);
+    vi.mocked(api.answerQuestion).mockResolvedValue(
+      null as unknown as Awaited<ReturnType<typeof api.answerQuestion>>,
+    );
+    render(<PracticeFlow />);
+
+    await screen.findByTestId("practice-start-form");
+    await userEvent.click(screen.getByRole("button", { name: /start practicing/i }));
+    await screen.findByTestId("question-card");
+
+    await userEvent.click(screen.getByLabelText("4"));
+    await userEvent.click(screen.getByRole("button", { name: /submit answer/i }));
+
+    await waitFor(() => expect(screen.getByText(/finding your next question/i)).toBeInTheDocument());
+    expect(screen.queryByTestId("practice-start-form")).not.toBeInTheDocument();
+  });
+
   it("starting a timed session shows a countdown and an End practice now button", async () => {
     vi.mocked(api.startPracticeSession).mockResolvedValue({
       practice_session_id: "practice-1",
