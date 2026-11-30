@@ -38,13 +38,17 @@ type Phase =
   "loading" | "start" | "starting" | "answering" | "submitting" | "result" | "ended" | "error";
 
 // Issue #107: the demo learner's placement-first gate (FR-016) surfaces
-// as an ApiError 404 with this backend message -- rather than dead-end
-// on the generic error phase, send the learner to complete placement.
-function isPlacementMissingError(error: unknown): boolean {
+// as an ApiError 404 with this structured code (PR #123 review finding
+// -- matching on the backend's English message was brittle) -- rather
+// than dead-end on the generic error phase, send the learner to
+// complete placement.
+function isPlacementRequiredError(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.status === 404 &&
-    error.message.includes("has no placement data")
+    typeof error.body === "object" &&
+    error.body !== null &&
+    (error.body as { error?: string }).error === "placement_required"
   );
 }
 
@@ -117,7 +121,7 @@ export default function PracticeFlow() {
         setQuestionNumber((n) => n + 1);
         setPhase("answering");
       } catch (error) {
-        if (isPlacementMissingError(error)) {
+        if (isPlacementRequiredError(error)) {
           router.push(`/placement?subject=${subjectId}`);
           return;
         }
@@ -125,8 +129,7 @@ export default function PracticeFlow() {
         setPhase("error");
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [router],
   );
 
   useEffect(() => {
@@ -188,15 +191,14 @@ export default function PracticeFlow() {
         setPhase("answering");
       })
       .catch((error: unknown) => {
-        if (isPlacementMissingError(error)) {
+        if (isPlacementRequiredError(error)) {
           router.push(`/placement?subject=${subjectId}`);
           return;
         }
         setErrorMessage(error instanceof Error ? error.message : String(error));
         setPhase("error");
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [router]);
 
   async function handleStart() {
     if (!learnerId || !selectedSubjectId) return;
@@ -302,6 +304,7 @@ export default function PracticeFlow() {
       clearGuard();
     }
   }, [phase]);
+
 
   function handleStartOver() {
     setPracticeSessionId(null);
@@ -429,10 +432,28 @@ export default function PracticeFlow() {
     );
   }
 
-  if (phase === "error") {
+  if (phase === "error" || (phase === "result" && !result)) {
+    // PR #123 review finding (issue #122): every call site that sets
+    // "result" also sets `result` in the same synchronous
+    // continuation, so `phase === "result"` without `result` should
+    // never happen -- but silently falling through to the full
+    // subject/timer picker below (the pre-fix behavior) read as "the
+    // practice landing page randomly reappears mid-session" instead
+    // of surfacing that something went wrong. Computed directly in
+    // render (not an effect + setState) so there's no extra render
+    // where this is still unhandled.
     return (
-      <div className="p-8">
-        <p className="text-error">Something went wrong: {errorMessage}</p>
+      <div className="flex flex-col gap-4 p-8">
+        <p className="text-error">
+          {phase === "error" ? `Something went wrong: ${errorMessage}` : "Something went wrong loading your result."}
+        </p>
+        <button
+          type="button"
+          onClick={handleStartOver}
+          className="w-fit rounded-full bg-primary px-7 py-3.5 text-[17px] font-extrabold text-primary-foreground"
+        >
+          Start over
+        </button>
       </div>
     );
   }
@@ -671,18 +692,7 @@ export default function PracticeFlow() {
     );
   }
 
-  if (phase !== "start") {
-    // Defensive: every other phase is handled by an explicit branch
-    // above. Falling through here used to silently render the full
-    // subject/timer picker for any phase this component doesn't
-    // recognize -- e.g. "result" with `result` not (yet) set -- which
-    // read as "the practice landing page randomly reappears mid-session"
-    // (issue #122). A loading indicator is a safe, self-resolving
-    // placeholder instead of dumping the learner back to reconfigure
-    // their session.
-    return <LoadingIndicator message="Finding your next question…" />;
-  }
-
+  // phase === "start" -- every other Phase value has its own branch above.
   return (
     <div
       className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-8"

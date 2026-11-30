@@ -156,6 +156,23 @@ def _response_parts_and_state(response: StreamResponse) -> tuple[list[Part], int
     return [], None
 
 
+# google-adk's `_get_adk_metadata_key("usage_metadata")` (event_converter.py).
+# lite_llm.py's `generate_content_async` only ever attaches `usage_metadata`
+# to the one aggregated, non-partial `LlmResponse` per turn -- every partial
+# chunk explicitly carries `partial=True` and no usage_metadata of its own
+# (confirmed directly against that module) -- and `_get_context_metadata`
+# copies it onto the A2A `TaskStatusUpdateEvent.metadata` Struct whenever
+# it's present. This is a real structural signal for "this is the final
+# aggregated event", unlike guessing from content shape.
+_ADK_USAGE_METADATA_KEY = "adk_usage_metadata"
+
+
+def _is_final_aggregate_event(response: StreamResponse) -> bool:
+    return response.HasField("status_update") and _ADK_USAGE_METADATA_KEY in (
+        response.status_update.metadata
+    )
+
+
 def _is_uuid_shaped(item: object) -> bool:
     try:
         UUID(str(item))
@@ -217,21 +234,21 @@ async def _process_raw_events(
         text = "".join(part.text for part in parts if part.HasField("text"))
         # google-adk's LiteLlm streaming path (confirmed in
         # lite_llm.py's generate_content_async) always emits one final
-        # non-partial event carrying the *entire* aggregated answer
-        # again, right after the incremental partial chunks that summed
-        # to it -- needed for ADK's own session history, but
-        # `convert_event_to_a2a_events` forwards it with no distinguishing
-        # flag (no `partial` field reaches the A2A wire), so it arrives
-        # here as an ordinary status_update indistinguishable in shape
-        # from a real delta. Issue #121: without this guard the full
-        # answer text was appended twice. A genuine delta can never
-        # equal everything accumulated so far (that would mean a single
-        # chunk doubled the answer's length), so content equality safely
-        # identifies only this duplicate.
-        # ponytail: content-equality heuristic, not a protocol-level
-        # partial/final flag -- switch to that if a future a2a-sdk/
-        # google-adk release exposes one on the wire.
-        if text and text != visible_text:
+        # non-partial event carrying the *entire* aggregated answer again,
+        # right after the incremental partial chunks that summed to it --
+        # needed for ADK's own session history, but `convert_event_to_a2a_
+        # events` forwards it as an ordinary status_update. Issue #121:
+        # without a guard the full answer was appended twice.
+        #
+        # `_is_final_aggregate_event` (not pure content equality, PR
+        # #123 review finding) distinguishes it: only that one event
+        # carries `usage_metadata`, which only ever reaches the final,
+        # non-partial `LlmResponse` in lite_llm.py, never a partial
+        # chunk -- so a genuine delta that happens to repeat everything
+        # accumulated so far (e.g. two identical tokens in a row) is
+        # never misidentified as the duplicate, unlike a pure
+        # text-equality check.
+        if text and not (_is_final_aggregate_event(response) and text == visible_text):
             visible_text += text
             yield TutorAnswerDelta(text=text)
 
