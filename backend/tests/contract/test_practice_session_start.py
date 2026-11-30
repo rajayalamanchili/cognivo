@@ -71,6 +71,27 @@ def test_unknown_subject_returns_404(db_session, demo_learner, algebra_subject):
     assert start.status_code == 404, start.text
 
 
+def test_demo_learner_without_placement_returns_structured_404(
+    db_session, demo_learner, algebra_subject
+):
+    """PR #123 review finding (issue #107): a structured `error` code,
+    not just an English `detail` message a frontend caller would have
+    to pattern-match to redirect to Placement."""
+    from src.api.main import app
+
+    client = TestClient(app)
+
+    start = client.post(
+        "/api/practice-sessions",
+        json={"subject_id": algebra_subject.subject_id, "time_limit_seconds": 1800},
+    )
+    assert start.status_code == 404, start.text
+    assert start.json() == {
+        "error": "placement_required",
+        "subject_id": algebra_subject.subject_id,
+    }
+
+
 def test_missing_time_limit_returns_422(db_session, demo_learner, algebra_subject):
     from src.api.main import app
 

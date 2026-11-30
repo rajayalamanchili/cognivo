@@ -172,3 +172,8 @@ def test_demo_learner_with_no_placement_data_still_gets_404(client, demo_learner
         params={"subject_id": algebra_subject.subject_id},
     )
     assert response.status_code == 404, response.text
+    # PR #123 review finding (issue #107): a structured `error` code,
+    # not just an English `detail` message a frontend caller would have
+    # to pattern-match to redirect to Placement.
+    body = response.json()
+    assert body == {"error": "placement_required", "subject_id": algebra_subject.subject_id}

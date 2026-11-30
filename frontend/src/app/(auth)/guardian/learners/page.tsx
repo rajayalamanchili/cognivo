@@ -33,6 +33,7 @@ export default function GuardianLearnersPage() {
 
   const [learners, setLearners] = useState<MyLearner[]>([]);
   const [loadingLearners, setLoadingLearners] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // spec 044 FR-004: re-fetches the guardian's full learner/enrollment
   // list (the only source that carries `grade`, unlike
@@ -47,6 +48,17 @@ export default function GuardianLearnersPage() {
     listMyLearners()
       .then((result) => {
         if (!cancelled) setLearners(result.learners);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLoadError(
+            error instanceof ApiError && error.status === 401
+              ? "Please sign in as a guardian first."
+              : error instanceof Error
+                ? error.message
+                : String(error),
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingLearners(false);
@@ -93,7 +105,9 @@ export default function GuardianLearnersPage() {
           </p>
         </div>
 
-        {!loadingLearners && learners.length === 0 && (
+        {loadingLearners && <p className="text-sm text-muted">Loading your learners…</p>}
+        {loadError && <p className="text-sm text-error">{loadError}</p>}
+        {!loadingLearners && !loadError && learners.length === 0 && (
           <p className="text-sm text-muted">No learners yet -- add one from the sidebar.</p>
         )}
         {learners.map((learner) => (

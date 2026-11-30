@@ -26,6 +26,7 @@ from src.api.errors import (
     ConflictError,
     ModerationRejectedError,
     NotFoundError,
+    PlacementRequiredError,
     RateLimitedError,
     StepCountMismatchError,
     TooLongError,
@@ -313,10 +314,7 @@ async def get_next_question(
     if (learner is None or learner.is_demo) and not has_placement_data(
         db, learner_id=learner_id, subject_id=subject_id
     ):
-        raise NotFoundError(
-            f"learner {learner_id} has no placement data for subject {subject_id!r} yet -- "
-            "complete placement first"
-        )
+        raise PlacementRequiredError(subject_id)
 
     question, result = await generate_and_persist_next_question(
         db, learner_id=learner_id, subject_id=subject_id

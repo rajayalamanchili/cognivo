@@ -143,6 +143,21 @@ class AlreadyAnsweredError(DomainError):
         self.question_id = question_id
 
 
+class PlacementRequiredError(DomainError):
+    """Maps to HTTP 404 (spec 041 FR-016): `{"error": "placement_required",
+    "subject_id": "..."}` -- a distinct shape from `NotFoundError`'s generic
+    `{"detail": ...}` (PR #123 review finding) so a caller can route on a
+    stable code instead of matching the English message, which the demo
+    learner's placement-first gate previously required (`questions.py`'s
+    `get_next_question`, `practice_sessions.py`'s `start_practice_session`)."""
+
+    def __init__(self, subject_id: str):
+        super().__init__(
+            f"no placement data for subject {subject_id!r} yet -- complete placement first"
+        )
+        self.subject_id = subject_id
+
+
 class TutorUnavailableError(DomainError):
     """Maps to HTTP 503 (spec 012 contracts/api.md) -- either retrieval
     failed after its own internal retry (`services/retrieval/

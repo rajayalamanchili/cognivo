@@ -15,9 +15,15 @@ const REAL_LEARNER_SESSION_KEY = "cognivo:real-learner-session";
 
 let mockSearchParams = new URLSearchParams();
 const push = vi.fn();
+// Real Next.js (app router) `useRouter()` returns a referentially
+// stable object across renders (memoized on the underlying router +
+// bfcacheId) -- the mock must match that, or every `useCallback`/
+// `useEffect` depending on `router` would re-fire every render here
+// even though it wouldn't in the real app (PR #123 review finding).
+const mockRouter = { push };
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mockSearchParams,
-  useRouter: () => ({ push }),
+  useRouter: () => mockRouter,
 }));
 
 vi.mock("@/services/api", async () => {
@@ -112,6 +118,46 @@ describe("PracticeFlow start screen", () => {
     expect(api.getNextQuestion).toHaveBeenCalledWith("learner-1", "algebra-1");
     expect(api.startPracticeSession).not.toHaveBeenCalled();
     expect(screen.queryByTestId("session-countdown")).not.toBeInTheDocument();
+  });
+
+  it("issue #107: redirects to Placement instead of a dead-end error when the demo learner has no placement data yet", async () => {
+    push.mockClear();
+    vi.mocked(api.getNextQuestion).mockRejectedValue(
+      new ApiError(404, "/api/learners/learner-1/next-question failed (404)", {
+        error: "placement_required",
+        subject_id: "algebra-1",
+      }),
+    );
+    render(<PracticeFlow />);
+
+    await screen.findByTestId("practice-start-form");
+    await userEvent.click(screen.getByRole("button", { name: /start practicing/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/placement?subject=algebra-1"));
+    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument();
+  });
+
+  it("issue #122: shows a recoverable error, not the subject/timer picker, if phase ever reaches \"result\" without a result", async () => {
+    vi.mocked(api.getNextQuestion).mockResolvedValue(question);
+    vi.mocked(api.answerQuestion).mockResolvedValue(
+      null as unknown as Awaited<ReturnType<typeof api.answerQuestion>>,
+    );
+    render(<PracticeFlow />);
+
+    await screen.findByTestId("practice-start-form");
+    await userEvent.click(screen.getByRole("button", { name: /start practicing/i }));
+    await screen.findByTestId("question-card");
+
+    await userEvent.click(screen.getByLabelText("4"));
+    await userEvent.click(screen.getByRole("button", { name: /submit answer/i }));
+
+    expect(await screen.findByText(/something went wrong loading your result/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("practice-start-form")).not.toBeInTheDocument();
+
+    // PR #123 review finding: the error screen must offer a way
+    // forward, not just dead-end.
+    await userEvent.click(screen.getByRole("button", { name: /start over/i }));
+    expect(await screen.findByTestId("practice-start-form")).toBeInTheDocument();
   });
 
   it("starting a timed session shows a countdown and an End practice now button", async () => {
