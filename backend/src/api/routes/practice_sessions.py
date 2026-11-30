@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from src.api.errors import ConflictError, NotFoundError
+from src.api.errors import ConflictError, NotFoundError, PlacementRequiredError
 from src.api.routes.questions import (
     NextQuestionOut,
     build_next_question_out,
@@ -123,10 +123,7 @@ async def start_practice_session(
     if (learner is None or learner.is_demo) and not has_placement_data(
         db, learner_id=learner_id, subject_id=body.subject_id
     ):
-        raise NotFoundError(
-            f"learner {learner_id} has no placement data for subject "
-            f"{body.subject_id!r} yet -- complete placement first"
-        )
+        raise PlacementRequiredError(body.subject_id)
 
     practice_session = PracticeSession(
         learner_id=learner_id,

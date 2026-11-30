@@ -21,6 +21,7 @@ from src.api.errors import (
     GradingUnavailableError,
     ModerationRejectedError,
     NotFoundError,
+    PlacementRequiredError,
     QuestionTooLongError,
     RateLimitedError,
     StepCountMismatchError,
@@ -70,6 +71,14 @@ app = FastAPI(title="Cognivo API", lifespan=_lifespan)
 @app.exception_handler(NotFoundError)
 def _handle_not_found(request: Request, exc: NotFoundError) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": exc.message})
+
+
+@app.exception_handler(PlacementRequiredError)
+def _handle_placement_required(request: Request, exc: PlacementRequiredError) -> JSONResponse:
+    return JSONResponse(
+        status_code=404,
+        content={"error": "placement_required", "subject_id": exc.subject_id},
+    )
 
 
 @app.exception_handler(ConflictError)

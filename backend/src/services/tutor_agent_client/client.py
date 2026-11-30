@@ -156,6 +156,36 @@ def _response_parts_and_state(response: StreamResponse) -> tuple[list[Part], int
     return [], None
 
 
+# google-adk's `_get_adk_metadata_key("usage_metadata")` (event_converter.py).
+# lite_llm.py's `generate_content_async` only ever attaches `usage_metadata`
+# to the one aggregated, non-partial `LlmResponse` per turn -- every partial
+# chunk explicitly carries `partial=True` and no usage_metadata of its own
+# (confirmed directly against that module) -- and `_get_context_metadata`
+# copies it onto the A2A `TaskStatusUpdateEvent.metadata` Struct whenever
+# it's present. This is a real structural signal for "this is the final
+# aggregated event", unlike guessing from content shape.
+#
+# PR #123 review finding: this key is a private google-adk string with no
+# compatibility guarantee, and a provider/streaming mode that returns no
+# usage data at all would also make this never match -- both would bring
+# back #121's duplicate answer with nothing failing loudly. The former is
+# pinned by test_process_raw_events.py's
+# `test_usage_metadata_key_matches_the_installed_google_adk_version`
+# (fails on a google-adk upgrade that renames it, instead of silently
+# regressing); the latter has no available alternative signal (the only
+# other candidate, `partial`, never reaches the A2A wire at all, i.e. the
+# exact gap #121 already documents), so it's accepted and covered by
+# `test_a_final_aggregate_event_with_no_usage_metadata_is_not_deduped`
+# which documents today's behavior for that case rather than hiding it.
+_ADK_USAGE_METADATA_KEY = "adk_usage_metadata"
+
+
+def _is_final_aggregate_event(response: StreamResponse) -> bool:
+    return response.HasField("status_update") and _ADK_USAGE_METADATA_KEY in (
+        response.status_update.metadata
+    )
+
+
 def _is_uuid_shaped(item: object) -> bool:
     try:
         UUID(str(item))
@@ -215,7 +245,23 @@ async def _process_raw_events(
             continue
 
         text = "".join(part.text for part in parts if part.HasField("text"))
-        if text:
+        # google-adk's LiteLlm streaming path (confirmed in
+        # lite_llm.py's generate_content_async) always emits one final
+        # non-partial event carrying the *entire* aggregated answer again,
+        # right after the incremental partial chunks that summed to it --
+        # needed for ADK's own session history, but `convert_event_to_a2a_
+        # events` forwards it as an ordinary status_update. Issue #121:
+        # without a guard the full answer was appended twice.
+        #
+        # `_is_final_aggregate_event` (not pure content equality, PR
+        # #123 review finding) distinguishes it: only that one event
+        # carries `usage_metadata`, which only ever reaches the final,
+        # non-partial `LlmResponse` in lite_llm.py, never a partial
+        # chunk -- so a genuine delta that happens to repeat everything
+        # accumulated so far (e.g. two identical tokens in a row) is
+        # never misidentified as the duplicate, unlike a pure
+        # text-equality check.
+        if text and not (_is_final_aggregate_event(response) and text == visible_text):
             visible_text += text
             yield TutorAnswerDelta(text=text)
 
