@@ -174,31 +174,34 @@ export default function PracticeFlow() {
     };
   }, [urlSubjectId, autostart, beginTimedPractice]);
 
-  const loadUntimedQuestion = useCallback((currentLearnerId: string, subjectId: string) => {
-    setPhase("loading");
-    setResponse("");
-    setResult(null);
-    setFlagged(false);
-    setReadAloudUsed(false);
-    // Issue #120: the inline tutor panel must only reopen after an
-    // explicit "Ask the AI Tutor" click (FR-012), never carry over
-    // already-open from the previous question.
-    setTutorPanelOpen(false);
-    getNextQuestion(currentLearnerId, subjectId)
-      .then((nextQuestion) => {
-        setQuestion(nextQuestion);
-        setQuestionNumber((n) => n + 1);
-        setPhase("answering");
-      })
-      .catch((error: unknown) => {
-        if (isPlacementRequiredError(error)) {
-          router.push(`/placement?subject=${subjectId}`);
-          return;
-        }
-        setErrorMessage(error instanceof Error ? error.message : String(error));
-        setPhase("error");
-      });
-  }, [router]);
+  const loadUntimedQuestion = useCallback(
+    (currentLearnerId: string, subjectId: string) => {
+      setPhase("loading");
+      setResponse("");
+      setResult(null);
+      setFlagged(false);
+      setReadAloudUsed(false);
+      // Issue #120: the inline tutor panel must only reopen after an
+      // explicit "Ask the AI Tutor" click (FR-012), never carry over
+      // already-open from the previous question.
+      setTutorPanelOpen(false);
+      getNextQuestion(currentLearnerId, subjectId)
+        .then((nextQuestion) => {
+          setQuestion(nextQuestion);
+          setQuestionNumber((n) => n + 1);
+          setPhase("answering");
+        })
+        .catch((error: unknown) => {
+          if (isPlacementRequiredError(error)) {
+            router.push(`/placement?subject=${subjectId}`);
+            return;
+          }
+          setErrorMessage(error instanceof Error ? error.message : String(error));
+          setPhase("error");
+        });
+    },
+    [router],
+  );
 
   async function handleStart() {
     if (!learnerId || !selectedSubjectId) return;
@@ -304,7 +307,6 @@ export default function PracticeFlow() {
       clearGuard();
     }
   }, [phase]);
-
 
   function handleStartOver() {
     setPracticeSessionId(null);
@@ -445,7 +447,9 @@ export default function PracticeFlow() {
     return (
       <div className="flex flex-col gap-4 p-8">
         <p className="text-error">
-          {phase === "error" ? `Something went wrong: ${errorMessage}` : "Something went wrong loading your result."}
+          {phase === "error"
+            ? `Something went wrong: ${errorMessage}`
+            : "Something went wrong loading your result."}
         </p>
         <button
           type="button"

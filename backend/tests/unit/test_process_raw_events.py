@@ -18,6 +18,7 @@ from google.protobuf import struct_pb2
 from google.protobuf.json_format import ParseDict
 
 from src.services.tutor_agent_client.client import (
+    _ADK_USAGE_METADATA_KEY,
     TutorAnswerDelta,
     TutorAnswerResult,
     _process_raw_events,
@@ -212,3 +213,43 @@ async def test_no_citation_call_yields_empty_grounded_ids_and_logs_a_warning(cap
     assert isinstance(result, TutorAnswerResult)
     assert result.grounded_passage_ids == []
     assert any("cite_passages" in record.message for record in caplog.records)
+
+
+def test_usage_metadata_key_matches_the_installed_google_adk_version():
+    """PR #123 review finding: `_ADK_USAGE_METADATA_KEY` is a private
+    google-adk string with no compatibility guarantee -- pinned against
+    the actually-installed version so a future google-adk upgrade that
+    renames it fails this test loudly, instead of silently bringing
+    back #121's duplicate answer with no test ever catching it."""
+    from google.adk.a2a.converters.utils import _get_adk_metadata_key
+
+    assert _get_adk_metadata_key("usage_metadata") == _ADK_USAGE_METADATA_KEY
+
+
+async def test_a_final_aggregate_event_with_no_usage_metadata_is_not_deduped():
+    """PR #123 review finding: if a provider/streaming mode returns no
+    usage data at all, `_is_final_aggregate_event` never matches and the
+    duplicate aggregated event is *not* caught -- there is no other
+    signal available on the A2A wire to detect it (the real `partial`
+    flag never reaches it either, the exact gap #121's fix works around
+    for the common case). This documents that accepted, known behavior
+    rather than leaving it undiscovered."""
+    events = await _collect(
+        _events(
+            _status_update(state=TaskState.TASK_STATE_WORKING, parts=[new_text_part("Light ")]),
+            _status_update(
+                state=TaskState.TASK_STATE_WORKING, parts=[new_text_part("provides energy.")]
+            ),
+            # The duplicate aggregated event, but without the
+            # usage_metadata marker this time -- e.g. a provider that
+            # returned no usage stats for this call.
+            _status_update(
+                state=TaskState.TASK_STATE_WORKING,
+                parts=[new_text_part("Light provides energy.")],
+            ),
+            _status_update(state=TaskState.TASK_STATE_COMPLETED, parts=[]),
+        ),
+        offered_passage_ids=set(),
+    )
+    deltas = [e for e in events if isinstance(e, TutorAnswerDelta)]
+    assert [d.text for d in deltas] == ["Light ", "provides energy.", "Light provides energy."]

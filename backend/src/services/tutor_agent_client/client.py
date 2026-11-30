@@ -164,6 +164,19 @@ def _response_parts_and_state(response: StreamResponse) -> tuple[list[Part], int
 # copies it onto the A2A `TaskStatusUpdateEvent.metadata` Struct whenever
 # it's present. This is a real structural signal for "this is the final
 # aggregated event", unlike guessing from content shape.
+#
+# PR #123 review finding: this key is a private google-adk string with no
+# compatibility guarantee, and a provider/streaming mode that returns no
+# usage data at all would also make this never match -- both would bring
+# back #121's duplicate answer with nothing failing loudly. The former is
+# pinned by test_process_raw_events.py's
+# `test_usage_metadata_key_matches_the_installed_google_adk_version`
+# (fails on a google-adk upgrade that renames it, instead of silently
+# regressing); the latter has no available alternative signal (the only
+# other candidate, `partial`, never reaches the A2A wire at all, i.e. the
+# exact gap #121 already documents), so it's accepted and covered by
+# `test_a_final_aggregate_event_with_no_usage_metadata_is_not_deduped`
+# which documents today's behavior for that case rather than hiding it.
 _ADK_USAGE_METADATA_KEY = "adk_usage_metadata"
 
 
